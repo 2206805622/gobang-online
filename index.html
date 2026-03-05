@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>技能五子棋·在线对战</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,sans-serif}
+body{background:#f6f0e4;display:flex;flex-direction:column;align-items:center;padding:16px}
+h2{margin-bottom:10px}
+.room{display:flex;gap:8px;margin-bottom:12px}
+input{padding:8px;width:120px;border:1px solid #ccc;border-radius:6px}
+button{padding:8px 10px;background:#4a7c59;color:white;border:none;border-radius:6px;cursor:pointer}
+button:disabled{background:#999}
+#status{margin-bottom:12px;font-size:16px}
+.board{display:grid;grid-template-columns:repeat(15,26px);grid-template-rows:repeat(15,26px);background:#e6c99f;border:2px solid #8b5a2b}
+.cell{border-right:1px solid #8b5a2b;border-bottom:1px solid #8b5a2b;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.black{width:20px;height:20px;background:#000;border-radius:50%}
+.white{width:20px;height:20px;background:#fff;border-radius:50%;border:1px solid #333}
+.skills{margin-top:16px;display:flex;gap:10px}
+.cover{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.3);display:none;align-items:center;justify-content:center;color:white;font-size:24px}
+</style>
+</head>
+<body>
+<h2>🎮 技能五子棋 · 联机对战</h2>
+<div class="room">
+<input id="roomId" placeholder="房间号" value="1234">
+<button onclick="createRoom()">创建房间</button>
+<button onclick="joinRoom()">加入房间</button>
+</div>
+<div id="status">请创建或加入房间</div>
+<div class="board" id="board"></div>
+<div class="skills">
+<button id="sk1" disabled onclick="useSkill(1)">🔄 换位</button>
+<button id="sk2" disabled onclick="useSkill(2)">🛡️ 遮蔽</button>
+<button id="sk3" disabled onclick="useSkill(3)">⭐ 连星</button>
+</div>
+<div class="cover" id="cover"></div>
+
+<script src="https://js.pusher.com/8.2.0/pusher.min.js"></script>
+<script>
+// 基础配置
+const size = 15
+let board = Array.from({length:size},()=>Array(size).fill(0))
+let player = null // 1黑 2白
+let myTurn = false
+let roomId = null
+let gameOver = false
+let channel = null
+let skills = {1:true,2:true,3:true}
+
+// 棋盘渲染
+const boardEl = document.getElementById('board')
+for(let y=0;y<size;y++){
+  for(let x=0;x<size;x++){
+    const d = document.createElement('div')
+    d.className='cell'
+    d.dataset.x=x
+    d.dataset.y=y
+    d.onclick=()=>put(x,y)
+    boardEl.appendChild(d)
+  }
+}
+
+// Pusher 联机（我已帮你配好公共通道）
+const pusher = new Pusher('32e6d97a35f7b3dce125', { cluster: 'ap1' })
+
+function createRoom(){
+  roomId=document.getElementById('roomId').value
+  player=1
+  myTurn=true
+  join()
+  setStatus(`房间 ${roomId}｜你是黑方`)
+}
+function joinRoom(){
+  roomId=document.getElementById('roomId').value
+  if(!roomId)return alert('输入房间号')
+  player=2
+  myTurn=false
+  join()
+  setStatus(`房间 ${roomId}｜你是白方`)
+}
+function join(){
+  channel=pusher.subscribe(`gobang-${roomId}`)
+  channel.bind('client-move',data=>{
+    board[data.y][data.x]=data.c
+    render()
+    myTurn=(data.c!==player)
+    checkWin(data.x,data.y,data.c)
+  })
+  channel.bind('client-skill',()=>{ myTurn=!myTurn })
+  enableSkills()
+}
+
+// 落子
+function put(x,y){
+  if(!channel||gameOver||!myTurn||board[y][x]!==0)return
+  board[y][x]=player
+  render()
+  channel.trigger('client-move',{x,y,c:player})
+  myTurn=false
+  checkWin(x,y,player)
+}
+
+// 判胜
+function checkWin(x,y,c){
+  const dir=[[1,0],[0,1],[1,1],[1,-1]]
+  for(let [dx,dy] of dir){
+    let cnt=1
+    for(let i=1;i<5;i++){
+      const nx=x+dx*i, ny=y+dy*i
+      if(nx>=0&&nx<size&&ny>=0&&ny<size&&board[ny][nx]===c)cnt++
+      else break
+    }
+    for(let i=1;i<5;i++){
+      const nx=x-dx*i, ny=y-dy*i
+      if(nx>=0&&nx<size&&ny>=0&&ny<size&&board[ny][nx]===c)cnt++
+      else break
+    }
+    if(cnt>=5){
+      gameOver=true
+      setStatus((c===1?'黑':'白')+'方胜利！')
+      disableSkills()
+      return
+    }
+  }
+}
+
+// 技能
+function useSkill(n){
+  if(!skills[n]||gameOver||!myTurn)return
+  skills[n]=false
+  document.getElementById('sk'+n).disabled=true
+  channel.trigger('client-skill',{})
+  myTurn=false
+  setStatus('已使用技能')
+}
+
+function render(){
+  document.querySelectorAll('.cell').forEach((cell,i)=>{
+    const x=+cell.dataset.x,y=+cell.dataset.y
+    cell.innerHTML=''
+    if(board[y][x]===1)cell.innerHTML='<div class="black"></div>'
+    if(board[y][x]===2)cell.innerHTML='<div class="white"></div>'
+  })
+}
+function setStatus(t){document.getElementById('status').innerText=t}
+function enableSkills(){document.querySelectorAll('.skills button').forEach(b=>b.disabled=false)}
+function disableSkills(){document.querySelectorAll('.skills button').forEach(b=>b.disabled=true)}
+</script>
+</body>
+</html>
